@@ -1,8 +1,12 @@
-"""基于 LangChain + LangGraph 的天气查询 Agent。
+"""基于 LangChain + LangGraph 的聊天 Agent（支持天气查询）。
 
 使用中转站 OpenAI 兼容接口:
     base_url = https://aicoding.dobest.com/v1
     model    = deepseek-v4-pro
+
+- 是一个通用聊天助手，可以闲聊、问答；
+- 当用户询问天气时，自动调用 get_weather 工具获取实时数据并准确回答；
+- 支持多轮对话记忆。
 """
 
 import os
@@ -13,9 +17,9 @@ import requests
 # Windows 控制台默认 GBK，强制 stdout 用 UTF-8，避免中文/emoji 打印报错
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
+from langchain.agents import create_agent
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
-from langgraph.prebuilt import create_react_agent
 
 # ---------------------------------------------------------------------------
 # 1. 模型配置（中转站 OpenAI 兼容接口）
@@ -109,31 +113,44 @@ def get_weather(city: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 3. 组装 Agent
+# 3. 组装聊天 Agent（带多轮对话记忆）
 # ---------------------------------------------------------------------------
 SYSTEM_PROMPT = (
-    "你是一个乐于助人的天气查询助手。"
-    "当用户询问某地天气时，调用 get_weather 工具获取实时数据，"
-    "然后用简洁友好的中文回答用户。不要编造天气数据。"
+    "你是一个乐于助人的中文聊天助手，可以陪用户闲聊、回答各种问题。"
+    "当用户询问某地的天气时，必须调用 get_weather 工具获取实时数据，"
+    "并基于工具返回的数据准确回答，不要编造天气数据。"
+    "回答时语言简洁、自然、友好。"
 )
 
-agent = create_react_agent(
+# 用记忆检查点保存对话历史，实现多轮记忆
+from langgraph.checkpoint.memory import InMemorySaver  # noqa: E402
+
+memory = InMemorySaver()
+
+agent = create_agent(
     model=llm,
     tools=[get_weather],
-    prompt=SYSTEM_PROMPT,
+    system_prompt=SYSTEM_PROMPT,
+    checkpointer=memory,
 )
 
 
-def query_weather(question: str) -> str:
-    """把问题交给 Agent，返回最终回答文本。"""
-    result = agent.invoke({"messages": [("user", question)]})
-    # 取最后一条 AI 消息作为最终答案
+def chat(message: str, thread_id: str = "default") -> str:
+    """把用户消息交给 Agent，返回回复文本。
+
+    Args:
+        message: 用户输入。
+        thread_id: 会话 id，不同 id 拥有独立的对话历史（默认共用 "default"）。
+    """
+    config = {"configurable": {"thread_id": thread_id}}
+    result = agent.invoke({"messages": [("user", message)]}, config=config)
+    # 取最后一条 AI 消息作为回复
     return result["messages"][-1].content
 
 
 def main() -> None:
     print("=" * 60)
-    print("天气查询 Agent（模型: deepseek-v4-pro）")
+    print("聊天 Agent（模型: deepseek-v4-pro），支持天气查询")
     print("输入 q / quit / exit 退出")
     print("=" * 60)
 
@@ -151,7 +168,7 @@ def main() -> None:
             break
 
         try:
-            answer = query_weather(question)
+            answer = chat(question)
         except Exception as exc:  # noqa: BLE001
             print(f"[错误] 调用失败: {exc}")
             continue
