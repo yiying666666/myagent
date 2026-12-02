@@ -1,0 +1,8 @@
+fastapi
+uvicorn[standard]
+python-dotenv
+langchain
+langchain-openai
+langgraph
+langgraph-checkpoint-sqlite
+requests
